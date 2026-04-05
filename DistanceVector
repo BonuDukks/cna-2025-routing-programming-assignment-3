@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+
+import sys
+import copy
+
+# Global variables
+INF = 9999
+roundNumber = 0
+prevRoundRouterInfo = {}
+routerInformation = {}
+addedRouters = set("")
+
+class Router:
+
+  # Function used to intialise router class. Takes name as input.
+  # Assigns its name, and initialises its neighbours and distanceTable dictionary
+  def __init__(self, name):
+    self.name = name
+    self.neighbours = {}
+    self.distanceTable = {}
+
+  # Returns the router's distance table
+  def sendDistanceTable(self):
+    return self.distanceTable
+  
+  # Initialises the router's distance table
+  # Takes in all of the routers in topology, uses nested for loop on topology to initialise each
+  # table entry. If it's a neighbour, uses local link, else sets cost to INF.
+  def initialiseTables(self, routers):
+    
+    for destination in routers:
+      # Skip itself
+      if destination == self.name:
+        continue
+
+      for via in routers:
+        if via == self.name:
+          continue
+        # If router is a neighbour and destination is to that router, get cost from dictionary
+        if destination == via and via in self.neighbours:
+          cost = self.neighbours[via]
+          self.distanceTable[(destination, via)] = cost
+        else: # Else set the cost to infinity.
+          self.distanceTable[(destination, via)] = INF
+
+  # Update router's distance table using information from neighbours
+  # Takes in topology and information of routers which is a dictionary
+  # that has: router name, its distance table and its neighbours.
+  #
+  # Uses nested for loop over topology to get each entry of distance table,
+  # skips local links, itself and newly added routers in second call of algorithm.
+  # Gets costs at "via" node to "destination" node, and finds minimum.
+  # If it's not equal to current cost, update entry and set updated flag to true.
+  def updateDistanceTable(self, topology, routersInformation):
+
+    # Sets update flag to false
+    updated = False
+
+    # Goes through all destinations
+    for destination in topology:
+
+      # If destination is itself or a newly added router right after "UPDATE", then skip
+      if (destination == self.name) or (destination in addedRouters):
+        continue
+      
+      # Goes through all via options
+      for via in self.neighbours:
+        if via == self.name:
+          continue
+
+        # Skip if local link
+        if (destination == via) or (via in addedRouters):
+          continue
+
+        # Gets the current cost to that destation, via a particular router
+        oldCost = self.distanceTable[(destination, via)]
+
+        # Calculates the new cost to that destination, via a particular router
+        newCost = []
+
+        # For all neighbours in via router, get the cost from via to destination
+        for viaNeighbours in routersInformation[via]['neighbours']:
+          viaToDestCost = routersInformation[via]['distanceTable'][(destination, viaNeighbours)]
+          newCost.append(self.neighbours[via] + viaToDestCost)
+          
+        # Gets the minimum of all c(x,v) + D_v(y)
+        lowestNewCost = min(newCost)
+
+        # If new cost does not equal old cost, update distance table and set updated flag to true.
+        if (lowestNewCost != oldCost):
+          self.distanceTable[(destination, via)] = lowestNewCost
+          updated = True
+
+    # Returns updated flag.
+    return updated
+  
+  # Prints router's distance table
+  # Takes in topology, uses nested for loop on topology to get each distance table entry
+  # If value larger than global INF value, print "INF". Prints each row and column alphabetically
+  def printDistanceTable(self, routers):
+
+    # Get list of all routers in topology, excluding self and store router array
+    routerList = []
+    for router in routers:
+      if router != self.name:
+        routerList.append(router)
+
+    # Alphabetically sort both lists
+    routerList.sort()
+
+    # Prints header of distance table
+    print("Distance Table of router {} at t={}:".format(self.name, roundNumber))
+
+    # Prints top row of table
+    print("     " + "".join(f"{via:5}" for via in routerList))
+
+    # Prints the rest of the rows
+    for destinations in routerList:
+      rowPrintArray = [destinations]
+      for via in routerList:
+        cost = self.distanceTable[(destinations, via)]
+        if (cost >= 9999):
+          cost = "INF"
+        rowPrintArray.append(str(cost))
+
+      row = "".join(f"{value:5}" for value in rowPrintArray)
+      print(row)
+
+    # Print new line
+    print()
+  
+  # Prints router's routing table
+  # Takes in topology, uses nested for loop on topology to get each entry
+  # of distance table. For each row (destination), gets the entire row, and
+  # finds the lowest. Get the entries which are equal to the lowest value (incase
+  # of multiple best routes). Alphabetically sorts them and then prints routing table.
+  def printRoutingTable(self, routers):
+
+    # Store all destinations in array
+    destinationsList = []
+    for destinations in routers:
+      if destinations != self.name:
+        destinationsList.append(destinations)
+
+    # Alphabetically sorts array
+    destinationsList.sort()
+
+    # Prints header of routing table
+    print(f"Routing Table of router {self.name}:")
+
+    # Go over each row of routing table
+    for destinations in destinationsList:
+      costList = []
+      bestRoute=[]
+
+      # Get every cost corresponding to the wanted destination and store in array
+      for entries in self.distanceTable:
+        if entries[0] == destinations:
+          costList.append(self.distanceTable[entries])
+
+      # Get the lowest cost
+      lowestCost = min(costList)
+
+      # Store entries in distance table that match lowest cost for particular destination
+      for entries in self.distanceTable:
+        if (entries[0] == destinations) and (self.distanceTable[entries] == lowestCost):
+          bestRoute.append([entries[1], self.distanceTable[entries]])
+      
+      # If more than 1 best path, alphabetically sort list
+      if len(bestRoute) > 1:
+        bestRoute.sort()
+
+      # Prints the row in routing table
+      if bestRoute[0][1] >= INF:
+        bestRoute[0][0] = str('INF')
+        bestRoute[0][1] = str('INF')
+      print(f"{destinations},{bestRoute[0][0]},{bestRoute[0][1]}")
+
+    # Prints new line  
+    print()
+
+
+# Distance vector algorithm
+# Takes in topology, for each router in topology, initialises their table in the first call.
+# In the second call, if local links have been added, update the distance table for every router using
+# their new local links and information from prev round. Newly added nodes are excluded since they
+# haven't been sent any information yet.
+#
+# While tables have not converged, print the tables (in alphabetical order), get distance table and neighbours of every router,
+# and apply update to every table, setting an update flag to true or false depending on if there was an
+# update to shortest path
+#
+# Afterwards, once all routers have converged, print routing table of every router in alphabetical order.
+def distanceVectorAlgorithm (routers):
+
+  # Define variables
+  global roundNumber
+  global routerInformation
+  global prevRoundRouterInfo
+  routersList = []
+
+  # If first round, initialise all router distance tables
+  if roundNumber == 0:
+    for routerName in routers.values():
+      routerName.initialiseTables(routers)
+
+  # For second algorithm call, check if there were any changes to local links.
+  if (roundNumber != 0) and (prevRoundRouterInfo != routerInformation):
+
+    # For every router except newly added ones, update distance table
+    for routerName in routers:
+      if routerName not in addedRouters:
+        routers[routerName].updateDistanceTable(routers, prevRoundRouterInfo)
+    # Clear addedRouters set
+    addedRouters.clear()
+  
+  # Add routers into a list
+  for routerName in routers:
+    routersList.append(routerName)
+    
+  # Alphabetically sorts them
+  routersList.sort()
+
+  # While routers not converged, keep running algorithm.
+  converged = False
+  while not converged:
+
+    for routerName in routersList:
+      # Print out table for current timestep
+      routers[routerName].printDistanceTable(routers)
+
+    # Each router "sends" message to neighbours
+    for routerName in routersList:
+      neighboursList = []
+      for neighbourName in routers[routerName].neighbours:
+        neighboursList.append(neighbourName)
+      routerInformation[routerName] = {'distanceTable': copy.deepcopy(routers[routerName].sendDistanceTable()), 'neighbours': neighboursList}
+
+    prevRoundRouterInfo = copy.deepcopy(routerInformation)
+
+    # Each router uses information to update their own distance table
+    converged = True
+    for routerName in routers:
+      updated = routers[routerName].updateDistanceTable(routers, routerInformation)
+      if updated:
+        converged = False
+
+    roundNumber += 1 # Go to next timestep
+
+  # Prints the routing tables for each router after they have converged.
+  for routerName in routersList:
+    routers[routerName].printRoutingTable(routers)
+
+
+# Takes the input, removes new lines and partitions it into the three different sections
+# stored in variables, returns the three variables.
+def takeInput():
+  start, update, end = [], [], []
+  inputLines = [line.strip() for line in sys.stdin if line.strip()]
+
+  # Gets index of where "START" is located
+  endOfStart = inputLines.index("START")
+
+  # Slices array from beginning to end of "START" section
+  start = inputLines[0:endOfStart]
+
+  startOfUpdateLine = endOfStart + 1
+
+  # Gets index of where "UPDATE" is located
+  endOfUpdateLine = inputLines.index("UPDATE")
+
+  update = inputLines[startOfUpdateLine:endOfUpdateLine] # This will be empty if UPDATE has no lines
+
+  # Gets index of where "END" section starts
+  startOfEndLine = endOfUpdateLine + 1
+
+  # This will only contain "END" if section is empty
+  end = inputLines[startOfEndLine:]
+  return start, update, end
+
+# Takes in the "START" section of the input and initialises the routers, returning the topology
+def intialiseRouters(start):
+  # Intialise routers dictionary
+  routers = {}
+
+  for routerName in start:
+    # Initialises the routers and stores in dictionary
+    routers[routerName] = Router(routerName)
+
+  return routers
+
+# Takes in the "UPDATE" section of input as well as the topology, splits the line into three sections,
+# source, dest and cost. If cost == -1, remove local link for both source and dest if they are neighbours,
+# and goes to next input line.
+#
+# If regular input, updates the neighbours dictionary for both source and dest using the cost.
+def addLocalLinks(routers, update):
+  for line in update:
+
+    source, dest, cost = line.split()
+
+    cost = int(cost)
+
+    # Check if cost is -1 and link exists, remove from router's neighbour dictionary
+    if (cost == -1):
+      if (dest in routers[source].neighbours):
+        routers[source].neighbours.pop(dest)
+        routers[dest].neighbours.pop(source)
+        continue
+      continue
+
+    # Updates source router's neighbour dictionary
+    routers[source].neighbours[dest] = cost
+    routers[dest].neighbours[source] = cost
+
+# Takes in the "END" section of the input and topology. Exits program if section was empty.
+# Splits the line into three parts, source, dest and cost. Checks if the link is to be removed,
+# and removes the entry in neighbours dict and distance table dict and goes to next line.
+# Checks if there was 1 or 2 new routers added in the input line, adds them into topology and 
+# initialises their distance table. Updates the dest and source neighbour and distance table dictionary.
+def updateLocalLinks(routers, end):
+
+  global addedRouters
+
+  # If nothing in "END" section, exits program
+  if len(end) == 1:
+    exit()
+
+  for line in end:
+
+    # Checks if current indexed string is "END", breaks out of for loop
+    if line == "END":
+      break
+
+    source, dest, cost = line.split()
+
+    cost = int(cost)
+
+     # Check if cost is -1 and link exists, remove from router's neighbour dictionary
+    if cost == -1 and dest in routers[source].neighbours:
+      routers[source].neighbours[dest] = INF
+      routers[dest].neighbours[source] = INF
+      routers[source].distanceTable[(dest,dest)] = INF
+      routers[dest].distanceTable[(source,source)] = INF
+      continue
+
+    # Checks if source or dest exist in topology, if not add router in.
+    if (source not in routers) or (dest not in routers):
+      newRoutersList = []
+
+      # If both dest and source are new, add both into list
+      if (source not in routers) and (dest not in routers):
+        newRoutersList = [source, dest]
+
+      # Else only add one of them
+      elif (source not in routers) or (dest not in routers):
+
+        # Checks if source or dest is new
+        if source not in routers:
+          newRoutersList = [source]
+        else:
+          newRoutersList = [dest]
+      
+      # For each new router, initialise them, their table and add them to other routers tables
+      for newRouter in newRoutersList:
+        routers[newRouter] = Router(newRouter)
+        routers[newRouter].initialiseTables(routers)
+        addedRouters.add(newRouter)
+
+        # Adds new router to every existing router's distance table
+        for routerName in routers:
+          if routers[routerName].name != newRouter:
+            for destinations in routers:
+              if destinations != routers[routerName].name:
+                routers[routerName].distanceTable[(destinations,newRouter)] = INF
+                routers[routerName].distanceTable[(newRouter, destinations)] = INF
+
+    # Updates source  and dest router neighbour and distance table dictionary
+    routers[source].neighbours[dest] = cost
+    routers[dest].neighbours[source] = cost
+    routers[source].distanceTable[(dest,dest)] = cost
+    routers[dest].distanceTable[(source,source)] = cost
+
+# Main function that calls the take input, initialiseRouters, addLocalLinks, updateLocalLinks and
+# distanceVectorAlgorithm functions. Before the second algorithm call, get router information
+# so that it can be compared to the prev round's information to see if any links were changed,
+# and if the tables need to perform a local iteration.
+def main():
+  global routerInformation
+
+  # Takes input and partitions it into three lists
+  start, update, end = takeInput()
+
+  # Function call to insert routers
+  topology = intialiseRouters(start)
+
+  # Function call for first section of input containing links
+  addLocalLinks(topology, update)
+
+  # First call of distance vector algorithm
+  distanceVectorAlgorithm(topology)
+
+  # Function call for second section of input, where new nodes can be introduced
+  updateLocalLinks(topology, end)
+
+  # Get router information from prev round.
+  for routerName in topology:
+      neighboursList = []
+      for neighbourName in topology[routerName].neighbours:
+        neighboursList.append(neighbourName)
+      routerInformation[routerName] = {'distanceTable': copy.deepcopy(topology[routerName].sendDistanceTable()), 'neighbours': neighboursList}
+
+  # Second call of distance vector algorithm.
+  distanceVectorAlgorithm(topology)
+
+if __name__ == "__main__":
+    main()
